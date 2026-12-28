@@ -1,9 +1,20 @@
-# Dokploy / Nixpacks build for the FastAPI backend (root dir: api/).
-# aptPkgs: Tesseract for OCR. Install/start are left to Nixpacks Python detection
-# (requirements.txt) except for the start command below.
-
+# Nixpacks builds from api/ and installs requirements in /opt/venv.
 [phases.setup]
 aptPkgs = ["tesseract-ocr", "tesseract-ocr-eng"]
+
+# Swarm can override the image command and invoke the system Python without
+# sourcing the login profile. Expose the installed site-packages to that
+# interpreter too, without hardcoding the Python minor version.
+[variables]
+PYTHONPATH = "/app/.runtime-packages"
+
+[phases.build]
+dependsOn = ["install"]
+cmds = [
+  """/opt/venv/bin/python -c "import os, sysconfig; os.symlink(sysconfig.get_path('purelib'), '.runtime-packages')" """,
+  "python -m uvicorn --version",
+  "python -c 'from main import app'",
+]
 
 [start]
 cmd = "sh start.sh"
