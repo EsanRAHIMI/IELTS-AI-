@@ -201,6 +201,9 @@ export default function LandingPage() {
               {mode === "login" ? "Register" : "Log in"}
             </button>
           </p>
+          <a className="mt-4 block text-center text-sm font-medium underline" href="/academic">
+            Try the 8-week Academic plan without signing in
+          </a>
         </Card>
       </div>
     </div>
