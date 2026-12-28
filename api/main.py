@@ -115,7 +115,9 @@ api_router.include_router(progress_router)
 
 @api_router.get("/health", tags=["meta"])
 async def health():
-    return {"status": "ok", "db": await db.ping()}
+    if not await db.ping():
+        return JSONResponse(status_code=503, content={"status": "unavailable", "db": False})
+    return {"status": "ok", "db": True}
 
 
 @api_router.get("/", tags=["meta"])

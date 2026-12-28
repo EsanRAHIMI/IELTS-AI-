@@ -1,6 +1,7 @@
 "use client";
 
-const BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8010";
+const BASE = (process.env.NEXT_PUBLIC_API_BASE_URL?.trim() ||
+  (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:8010")).replace(/\/+$/, "");
 const TOKEN_KEY = "ielts_token";
 
 export function getToken(): string | null {
@@ -34,7 +35,7 @@ type Options = {
 
 export async function api<T = any>(path: string, opts: Options = {}): Promise<T> {
   const { method = "GET", body, formData, query } = opts;
-  const url = new URL(BASE + path);
+  const url = new URL(BASE + path, typeof window === "undefined" ? undefined : window.location.origin);
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== "" && v !== null) url.searchParams.set(k, String(v));

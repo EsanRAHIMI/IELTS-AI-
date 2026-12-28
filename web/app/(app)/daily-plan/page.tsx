@@ -26,7 +26,7 @@ interface Plan {
 
 export default function DailyPlanPage() {
   const { notice, run } = useWorkNotice();
-  const { data, loading } = useApiData<Plan>("/study/daily-plan");
+  const { data, loading, reload } = useApiData<Plan>("/study/daily-plan");
 
   async function addAll(type: string, items: { id: string }[]) {
     if (!items.length) return;
@@ -36,10 +36,17 @@ export default function DailyPlanPage() {
   }
 
   if (loading) return <p className="text-sm text-muted-foreground">Building your plan…</p>;
-  if (!data) return null;
+  if (!data) return (
+    <div role="alert" className="space-y-3">
+      <p>We could not load your daily plan.</p>
+      <Button onClick={() => void reload()}>Try again</Button>
+      <Link className="block underline" href="/academic">Open Academic practice</Link>
+    </div>
+  );
 
   return (
     <div className="page-stack">
+      <Link href="/academic" className="font-medium underline">Academic practice · 8-week plan and band calculator</Link>
       {notice && <WorkStatus phase={notice.phase} title={notice.title} detail={notice.detail} />}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
