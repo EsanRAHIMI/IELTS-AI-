@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useAuth } from "@/lib/auth";
+import { AccountPractice } from "./account-practice";
 import { Card, CardContent } from "@/components/ui/card";
 
 const weeks = [
@@ -18,6 +20,7 @@ const weeks = [
 const skills = ["Listening", "Reading", "Writing", "Speaking"];
 
 export default function Academic() {
+  const { user, loading } = useAuth();
   const [week, setWeek] = useState(0);
   const [scores, setScores] = useState(["", "", "", ""]);
   const [title, focus, topic] = weeks[week];
@@ -30,9 +33,9 @@ export default function Academic() {
       <Link href="/" className="text-sm underline">← IELTS AI Mastery Engine</Link>
       <h1 className="text-3xl font-bold">Academic · 8 weeks to exam day</h1>
       <p>Suggested target · 7.5 overall with at least 7.0 in each skill</p>
-      <Card><CardContent className="space-y-4 p-5">
+      {loading ? <p role="status">Loading account…</p> : user ? <AccountPractice key={user.id} email={user.email} onWeek={setWeek} /> : <Card><CardContent className="space-y-4 p-5">
         <h2 className="text-xl font-semibold">Check your mock bands</h2>
-        <p className="text-sm text-muted-foreground">Use marked practice scores. Your entries stay on this page and reset on refresh.</p>
+        <p className="text-sm text-muted-foreground">Use marked practice scores. Sign in to save your bands and get a personalised daily plan.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {skills.map((skill, i) => <label key={skill}>{skill}
             <select className="mt-1 block w-full rounded-md border bg-background p-2" value={scores[i]}
@@ -45,7 +48,7 @@ export default function Academic() {
         <p aria-live="polite" className="font-medium">{scores.every(Boolean)
           ? `Overall ${overall.toFixed(1)} · ${below.length ? "Below 7.0: " + below.join(", ") : overall >= 7.5 ? "Both targets met" : "Skill minimum met. Aim for 7.5 overall."} First review: ${weakest}.`
           : "Enter all four bands to see your result."}</p>
-      </CardContent></Card>
+      </CardContent></Card>}
       <nav aria-label="Choose week" className="grid grid-cols-4 gap-2 sm:grid-cols-8">
         {weeks.map(([name], i) => <button key={name} aria-pressed={week === i} onClick={() => setWeek(i)}
           className="rounded-md border py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground">W{i+1}</button>)}

@@ -103,7 +103,12 @@ from content.routes import router as content_router  # noqa: E402
 from study.routes import router as study_router  # noqa: E402
 from progress.routes import router as progress_router  # noqa: E402
 
+from academic import router as academic_router  # noqa: E402
+from academic_library import router as academic_library_router  # noqa: E402
+
 api_router = APIRouter(prefix=API_PREFIX)
+api_router.include_router(academic_router)
+api_router.include_router(academic_library_router)
 
 api_router.include_router(auth_router)
 api_router.include_router(sources_router)
