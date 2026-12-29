@@ -1,6 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { CEFR_LEVELS } from "@/components/cefr-sources";
+
+import { Suspense, useState } from "react";
 import { Search, Plus, Copy } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApiData } from "@/hooks/useApiData";
@@ -27,11 +31,22 @@ const CATEGORIES = [
 ];
 
 export default function PatternsPage() {
+  return <Suspense fallback={<p>Loading entries…</p>}><CefrFilteredPage /></Suspense>;
+}
+
+function CefrFilteredPage() {
+  const level = useSearchParams().get("cefr") ?? "";
+  const initialLevel = CEFR_LEVELS.includes(level) ? level : "";
+  return <EntryList key={initialLevel} initialLevel={initialLevel} />;
+}
+
+function EntryList({ initialLevel }: { initialLevel: string }) {
+  const [cefr, setCefr] = useState(initialLevel);
   const { notice, run } = useWorkNotice();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
-  const query = { page, limit: 20, search, category };
+  const query = { page, cefr, limit: 20, search, category };
   const { data, loading } = useApiData<Paginated<Pattern>>("/patterns", query);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
 
@@ -48,6 +63,16 @@ export default function PatternsPage() {
 
   return (
     <div className="page-stack">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2.5">
+        <label className="sr-only" htmlFor="personal-cefr-level">Imported CEFR level</label>
+        <Select id="personal-cefr-level" className="w-auto" value={cefr}
+          onChange={event => { setCefr(event.target.value); setPage(1); }}>
+          <option value="">All my sources</option>
+          {CEFR_LEVELS.map(level => <option key={level}>{level}</option>)}
+        </Select>
+        <Link className="inline-flex min-h-11 flex-1 items-center text-sm font-medium underline"
+          href="/academic?section=resources&view=browse&kind=sentence">Browse CEFR sentences</Link>
+      </div>
       {notice && <WorkStatus phase={notice.phase} title={notice.title} detail={notice.detail} />}
       <Card>
         <CardContent className="grid grid-cols-1 gap-3 p-4">
@@ -77,6 +102,10 @@ export default function PatternsPage() {
               {p.sentence && p.sentence !== p.template && (
                 <p className="mt-2 break-words rounded-lg bg-secondary/50 p-2 text-sm italic text-muted-foreground">e.g. {p.sentence}</p>
               )}
+              {p.persianMeaning && <p className="farsi mt-2 text-sm" dir="rtl" lang="fa">{p.persianMeaning}</p>}
+              {!!p.cefrRefs?.length && <p className="mt-2 text-xs text-muted-foreground">
+                {p.cefrRefs.map(ref => `${ref.level} · ${ref.category} · p. ${ref.page}`).join(" / ")}
+              </p>}
               {p.notes && <p className="mt-2 break-words text-sm text-muted-foreground">{p.notes}</p>}
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <Button size="sm" variant="outline" className="w-full sm:flex-1" onClick={() => addToStudy(p)}><Plus className="h-3.5 w-3.5" /> Study</Button>

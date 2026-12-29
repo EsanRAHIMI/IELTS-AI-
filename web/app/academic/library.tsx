@@ -9,12 +9,17 @@ import { inputStyle } from "./study-content";
 type Level = { level: string; total: number; known: number; documents: string[] };
 type Summary = { available: boolean; level: string; levels: Level[] };
 type Item = { id: number; text: string; meaning: string; category: string; page: number; kind: string; known: boolean };
-type Page = { items: Item[]; total: number };
+type Page = { items: Item[]; total: number; categories?: string[] };
+export type EntryKind = "word" | "sentence";
 type View = "overview" | "review" | "books" | "browse";
 const PAGE_SIZE = 12;
 const docLabels = ["Reference book", "Workbook", "Mastery test", "Answer key"];
 
-export function Library({ initialView }: { initialView: Exclude<View, "browse"> }) {
+export function Library({ initialView, initialKind }: { initialView: View; initialKind?: EntryKind }) {
+  const [kind, setKind] = useState<EntryKind | "">(initialKind ?? "");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const [view, setView] = useState<View>(initialView);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [page, setPage] = useState<Page | null>(null);
@@ -41,14 +46,16 @@ export function Library({ initialView }: { initialView: Exclude<View, "browse"> 
     let cancelled = false;
     setPage(null);
     api<Page>(`/academic/library/items/${levelName}`, {
-      query: { start, limit: view === "review" ? 1 : PAGE_SIZE, due: view === "review" },
+      query: { start, limit: view === "review" ? 1 : PAGE_SIZE, due: view === "review",
+        kind: view === "browse" ? kind : "", category: view === "browse" ? category : "",
+        q: view === "browse" ? query : "" },
     }).then(data => {
       if (cancelled) return;
       if (!data.items.length && start) setStart(0);
       else setPage(data);
     }).catch(error => { if (!cancelled) setError(error.message); });
     return () => { cancelled = true; };
-  }, [levelName, start, view, retry]);
+  }, [levelName, start, view, retry, kind, category, query]);
 
   useEffect(() => {
     if (view === "review" && item) cardHeading.current?.focus();
@@ -116,6 +123,7 @@ export function Library({ initialView }: { initialView: Exclude<View, "browse"> 
           void perform(async () => {
             await api("/academic/library/level", { method: "PUT", body: { level: next } });
             setStart(0);
+            setCategory("");
             setRevealed(false);
             setSummary(previous => previous && { ...previous, level: next });
           });
@@ -169,6 +177,30 @@ export function Library({ initialView }: { initialView: Exclude<View, "browse"> 
         <Button variant="accent" disabled={busy} onClick={() => mark(item)}>Mark known</Button>
       </div> : <Button className="w-full" variant="accent" onClick={() => setRevealed(true)}>Show meaning</Button>}
     </div>}
+    {view === "browse" && level && <form className="grid grid-cols-2 gap-2" onSubmit={event => {
+      event.preventDefault();
+      setStart(0);
+      setQuery(search.trim());
+    }}>
+      <label className="text-xs text-muted-foreground">Entry type
+        <select className={inputStyle} value={kind} onChange={event => {
+          setKind(event.target.value as EntryKind | "");
+          setCategory("");
+          setStart(0);
+        }}><option value="">All entries</option><option value="word">Words</option><option value="sentence">Sentences</option></select>
+      </label>
+      <label className="min-w-0 text-xs text-muted-foreground">Category
+        <select className={inputStyle} value={category} onChange={event => { setCategory(event.target.value); setStart(0); }}>
+          <option value="">All categories</option>
+          {(page?.categories ?? (category ? [category] : [])).map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <div className="col-span-2 flex gap-2">
+        <input type="search" aria-label="Search CEFR entries" placeholder="Word or Persian meaning" maxLength={120}
+          className={inputStyle + " min-w-0"} value={search} onChange={event => setSearch(event.target.value)} />
+        <Button type="submit" variant="outline">Search</Button>
+      </div>
+    </form>}
     {view === "browse" && level && page && page.total > 0 && <div className="space-y-3">
       <ul className="divide-y rounded-xl border bg-card">
         {page.items.map(row => <li key={row.id} className="px-4">

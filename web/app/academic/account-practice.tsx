@@ -9,9 +9,11 @@ import {
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { MobileTabBar } from "@/components/mobile-tab-bar";
 import { Library } from "./library";
+import type { EntryKind } from "./library";
 import { Progress } from "./progress";
-import { blankMinutes, inputStyle, names, promptFor, skills, total, weeks } from "./study-content";
+import { blankMinutes, inputStyle, names, nextSkill, promptFor, skills, total, weeks } from "./study-content";
 import type { Skill, StudyEntry, StudyState } from "./study-content";
 
 const sections = [
@@ -22,9 +24,15 @@ const sections = [
 
 const skillIcons = { listening: Headphones, reading: BookOpen, writing: PenLine, speaking: Mic };
 
-export function AccountPractice({ email }: { email: string }) {
-  const [section, setSection] = useState<(typeof sections)[number]["name"]>("Today");
-  const [resourceView, setResourceView] = useState<"overview" | "review" | "books">("overview");
+export function AccountPractice({ email, initialSection, initialView, initialKind, start }: {
+  email: string;
+  initialSection: (typeof sections)[number]["name"];
+  initialView: "overview" | "review" | "browse";
+  initialKind?: EntryKind;
+  start?: Skill;
+}) {
+  const [section, setSection] = useState(initialSection);
+  const [resourceView, setResourceView] = useState<"overview" | "review" | "books" | "browse">(initialView);
   const [state, setState] = useState<StudyState | null>(null);
   const [selected, setSelected] = useState<Skill | null>(null);
   const [duration, setDuration] = useState("");
@@ -32,12 +40,19 @@ export function AccountPractice({ email }: { email: string }) {
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const exercise = useRef<HTMLElement>(null);
+  const openInitialTask = useRef(true);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
   async function load() {
     setLoadFailed(false);
     try {
-      setState(await api<StudyState>("/academic", { query: { tz } }));
+      const data = await api<StudyState>("/academic", { query: { tz } });
+      setState(data);
+      if (openInitialTask.current && start && data.today.minutes[start] > 0) {
+        setSelected(start);
+        setDuration(String(data.current?.minutes[start] || data.today.minutes[start]));
+      }
+      openInitialTask.current = false;
     } catch {
       setLoadFailed(true);
     }
@@ -52,9 +67,7 @@ export function AccountPractice({ email }: { email: string }) {
   const today = state?.today;
   const current: StudyEntry = state?.current ?? { minutes: blankMinutes, bands: null, notes: "" };
   const plannedSkills = today ? skills.filter(skill => today.minutes[skill] > 0) : [];
-  const recommended = plannedSkills.find(skill => skill === today?.focus && !current.minutes[skill])
-    ?? (today?.activity === "practice" && !current.minutes.writing ? "writing" : undefined)
-    ?? plannedSkills.find(skill => !current.minutes[skill]);
+  const recommended = today && nextSkill(today, current.minutes);
   const studied = plannedSkills.filter(skill => current.minutes[skill] > 0).length;
   const showMock = today?.activity === "mock" && !!today.sourcePractice && studied === 0;
 
@@ -90,7 +103,7 @@ export function AccountPractice({ email }: { email: string }) {
   }
 
   return (
-    <main className="mx-auto max-w-xl px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6">
+    <main className="mx-auto max-w-xl px-4 pb-[calc(var(--tab-bar-clearance)+1rem)] pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6">
       <header>
         <Link href="/dashboard" className="-ml-2 inline-flex min-h-11 items-center gap-2 px-2 text-sm text-muted-foreground">
           <ArrowLeft size={17} aria-hidden="true" /> Home
@@ -119,7 +132,7 @@ export function AccountPractice({ email }: { email: string }) {
         ))}
       </nav>
 
-      {section === "Resources" ? <Library initialView={resourceView} /> : !state || !today ? (
+      {section === "Resources" ? <Library initialView={resourceView} initialKind={initialKind} /> : !state || !today ? (
         <div role="status" className="rounded-xl border p-4 text-sm">
           {loadFailed ? <><p>Could not load today’s plan.</p><Button className="mt-3" variant="outline" onClick={load}>Try again</Button></>
            : "Loading your plan…"}
@@ -223,6 +236,7 @@ export function AccountPractice({ email }: { email: string }) {
         </div>
       )}
       {section === "Today" && !selected && notice && <p className="mt-3 rounded-lg bg-secondary px-4 py-3 text-sm" role="status">{notice}</p>}
+      <MobileTabBar />
     </main>
   );
 }

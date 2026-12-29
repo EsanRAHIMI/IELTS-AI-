@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   LayoutDashboard,
   GraduationCap,
+  CalendarCheck,
   BookText,
   ListChecks,
   TrendingUp,
@@ -19,6 +20,7 @@ export type MobileNavItem = {
 /** Primary mobile tabs — daily learning shortcuts */
 export const MOBILE_NAV_ITEMS: MobileNavItem[] = [
   { href: "/dashboard", label: "Home", icon: LayoutDashboard },
+  { href: "/academic", label: "Academic", icon: CalendarCheck },
   { href: "/study", label: "Study", icon: GraduationCap },
   { href: "/vocabulary", label: "Words", icon: BookText, matchNested: true },
   { href: "/quiz", label: "Quiz", icon: ListChecks },

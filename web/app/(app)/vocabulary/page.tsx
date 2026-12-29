@@ -1,6 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { CEFR_LEVELS } from "@/components/cefr-sources";
+
+import { Suspense, useState } from "react";
 import { Search, Star, EyeOff, Plus, RefreshCw, Eye } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApiData } from "@/hooks/useApiData";
@@ -17,11 +21,22 @@ import { Pagination } from "@/components/ui/pagination";
 import { WorkStatus, useWorkNotice } from "@/components/ui/work-status";
 
 const SECTIONS = ["Writing Task 1", "Writing Task 2", "Reading", "Listening", "Speaking"];
-const DIFFICULTIES = ["A2", "B1", "B2", "C1", "C2"];
+const DIFFICULTIES = CEFR_LEVELS;
 const STATUSES = ["new", "learning", "review", "mastered"];
 const POS = ["noun", "verb", "adjective", "adverb"];
 
 export default function VocabularyPage() {
+  return <Suspense fallback={<p>Loading entries…</p>}><CefrFilteredPage /></Suspense>;
+}
+
+function CefrFilteredPage() {
+  const level = useSearchParams().get("cefr") ?? "";
+  const initialLevel = CEFR_LEVELS.includes(level) ? level : "";
+  return <EntryList key={initialLevel} initialLevel={initialLevel} />;
+}
+
+function EntryList({ initialLevel }: { initialLevel: string }) {
+  const [cefr, setCefr] = useState(initialLevel);
   const { notice, run } = useWorkNotice();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
@@ -32,7 +47,7 @@ export default function VocabularyPage() {
   const [minPriority, setMinPriority] = useState(0);
   const [detail, setDetail] = useState<string | null>(null);
 
-  const query = { page, limit: 25, search, section, difficulty, status, pos, minPriority };
+  const query = { page, cefr, limit: 25, search, section, difficulty, status, pos, minPriority };
   const { data, loading, reload } = useApiData<Paginated<Word>>("/vocabulary", query);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
 
@@ -57,6 +72,16 @@ export default function VocabularyPage() {
 
   return (
     <div className="page-stack">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2.5">
+        <label className="sr-only" htmlFor="personal-cefr-level">Imported CEFR level</label>
+        <Select id="personal-cefr-level" className="w-auto" value={cefr}
+          onChange={event => { setCefr(event.target.value); setPage(1); }}>
+          <option value="">All my sources</option>
+          {CEFR_LEVELS.map(level => <option key={level}>{level}</option>)}
+        </Select>
+        <Link className="inline-flex min-h-11 flex-1 items-center text-sm font-medium underline"
+          href="/academic?section=resources&view=browse&kind=word">Browse CEFR words</Link>
+      </div>
       {notice && <WorkStatus phase={notice.phase} title={notice.title} detail={notice.detail} />}
       <Card>
         <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -285,6 +310,12 @@ function WordDetailSheet({ id, onClose, onChanged }: { id: string | null; onClos
               <Field label="Common mistakes"><ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{word.commonMistakes.map((m, i) => <li key={i} className="break-words">{m}</li>)}</ul></Field>
             )}
             {word.notes && <Field label="AI notes"><p className="text-sm text-muted-foreground break-words">{word.notes}</p></Field>}
+            {!!word.cefrRefs?.length && <Field label="CEFR references">
+              <ul className="space-y-2">{word.cefrRefs.map((ref, index) => <li key={index}>
+                <p>{ref.level} · {ref.category} · p. {ref.page}</p>
+                <p className="farsi" dir="rtl" lang="fa">{ref.meaning}</p>
+              </li>)}</ul>
+            </Field>}
             {!!word.sources?.length && (
               <Field label="Sources"><div className="flex flex-wrap gap-2">{word.sources.map((s) => <Badge key={s.id} variant="outline">{s.title}</Badge>)}</div></Field>
             )}
