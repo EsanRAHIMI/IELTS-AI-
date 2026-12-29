@@ -16,7 +16,7 @@ import {
   Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { version } from "../package.json";
+import packageInfo from "../package.json";
 
 const builtAt = process.env.NEXT_PUBLIC_BUILD_TIMESTAMP;
 
@@ -63,7 +63,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         })}
       </nav>
       <footer className="shrink-0 border-t px-6 py-3 text-left text-xs tabular-nums text-muted-foreground">
-        <span className="font-medium">v{version}</span>
+        <span className="font-medium">v{packageInfo.version}</span>
         {builtAt && (
           <time dateTime={builtAt} className="mt-1 block" title="Build time in UTC">
             {builtAt.slice(0, 10)} · {builtAt.slice(11, 16)} UTC
