@@ -22,6 +22,17 @@ from sources.freeze import active_item_query, item_is_frozen, unfrozen_source_id
 router = APIRouter(tags=["content"])
 
 
+async def content_source_ids(uid: str, cefr_level: str | None) -> set[str]:
+    active = await unfrozen_source_ids(uid)
+    if cefr_level is None:
+        return active
+    if cefr_level not in ("A1", "A2", "B1", "B2", "C1", "C2"):
+        raise HTTPException(422, "Invalid CEFR level.")
+    return active & {str(source["_id"]) async for source in db.sources().find(
+        {"userId": uid, "type": "cefr", "cefrLevel": cefr_level, "status": "done"}, {"_id": 1},
+    )}
+
+
 # ---- Vocabulary ------------------------------------------------------------
 @router.get("/vocabulary")
 async def list_vocab(
@@ -31,6 +42,7 @@ async def list_vocab(
     search: str | None = None,
     section: str | None = None,
     difficulty: str | None = None,
+    cefr: str | None = None,
     status: str | None = None,
     pos: str | None = None,
     source: str | None = None,
@@ -38,7 +50,7 @@ async def list_vocab(
     includeHidden: bool = False,
     sort: str = "priority",
 ):
-    open_ids = await unfrozen_source_ids(uid)
+    open_ids = await content_source_ids(uid, cefr)
     if source:
         open_ids = {source} & open_ids
     q: dict = {"userId": uid, **active_item_query(open_ids)}
@@ -153,9 +165,10 @@ async def list_patterns(
     limit: int = Query(50, ge=1, le=200),
     search: str | None = None,
     category: str | None = None,
+    cefr: str | None = None,
     includeHidden: bool = False,
 ):
-    q: dict = {"userId": uid, **active_item_query(await unfrozen_source_ids(uid))}
+    q: dict = {"userId": uid, **active_item_query(await content_source_ids(uid, cefr))}
     if not includeHidden:
         q["hidden"] = {"$ne": True}
     sentence_search = search_regex(search)

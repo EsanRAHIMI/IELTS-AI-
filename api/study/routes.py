@@ -71,7 +71,7 @@ def _build_card(uid: str, item_type: str, item: dict) -> dict:
     else:  # sentence_pattern
         front = item.get("template") or item.get("sentence", "")
         back = {
-            "persianMeaning": "",
+            "persianMeaning": item.get("persianMeaning", ""),
             "simpleEnglishMeaning": item.get("category", ""),
             "examples": [item.get("sentence", "")],
             "collocations": [],

@@ -1,21 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { AccountPractice } from "./account-practice";
 import { ArrowLeft } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 
-const skills = ["Listening", "Reading", "Writing", "Speaking"];
+import { names, skills } from "./study-content";
 
 export default function Academic() {
+  return <Suspense fallback={<main className="p-4">Loading account…</main>}><AcademicContent /></Suspense>;
+}
+
+function AcademicContent() {
+  const params = useSearchParams();
   const { user, loading } = useAuth();
   const [scores, setScores] = useState(["", "", "", ""]);
   const overall = Math.round(scores.reduce((sum, x) => sum + Number(x), 0) / 2) / 2;
-  const below = skills.filter((_, i) => Number(scores[i]) < 7);
+  const below = skills.filter((_, i) => Number(scores[i]) < 7).map(skill => names[skill]);
 
-  if (user) return <AccountPractice key={user.id} email={user.email} />;
+  if (user) {
+    const section = params.get("section");
+    const kind = params.get("kind");
+    const view = params.get("view");
+    const start = skills.find(skill => skill === params.get("start"));
+    return <AccountPractice key={user.id + ":" + params.toString()} email={user.email}
+      start={start} initialSection={section === "progress" ? "Progress" : section === "resources" ? "Resources" : "Today"}
+      initialView={view === "review" || view === "browse" ? view : "overview"}
+      initialKind={kind === "word" || kind === "sentence" ? kind : undefined} />;
+  }
   return (
     <main className="mx-auto max-w-xl space-y-5 px-4 pb-8 pt-[max(1rem,env(safe-area-inset-top))]">
       <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground">
@@ -26,7 +41,7 @@ export default function Academic() {
         <h2 className="text-xl font-semibold">Check your mock bands</h2>
         <p className="text-sm text-muted-foreground">Use marked practice scores. Sign in to save your bands and get a personalised daily plan.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {skills.map((skill, i) => <label key={skill}>{skill}
+          {skills.map((skill, i) => <label key={skill}>{names[skill]}
             <select className="mt-1 block w-full rounded-md border bg-background p-2" value={scores[i]}
               onChange={e => setScores(scores.map((x, j) => i === j ? e.target.value : x))}>
               <option value="">Select</option>

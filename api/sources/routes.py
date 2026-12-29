@@ -86,7 +86,7 @@ def present_source(doc: dict, *, preview: bool) -> dict:
     else:
         data.pop("rawText", None)
         data.pop("cleanedText", None)
-    for key in ("s3Key", "s3Bucket", "s3Url"):
+    for key in ("s3Key", "s3Bucket", "s3Url", "importLeaseUntil"):
         data.pop(key, None)
     data["hasFile"] = has_file
     data["frozen"] = bool(doc.get("frozen"))
@@ -253,7 +253,7 @@ async def _detach_or_delete_extracted(uid: str, source_id: str, *, keep_data: bo
             if keep_data or len(sids) > 1:
                 await col.update_one(
                     {"_id": doc["_id"]},
-                    {"$pull": {"sourceIds": source_id}, "$set": {"updatedAt": now()}},
+                    {"$pull": {"sourceIds": source_id, "cefrRefs": {"sourceId": source_id}}, "$set": {"updatedAt": now()}},
                 )
             else:
                 await col.delete_one({"_id": doc["_id"]})
@@ -311,7 +311,9 @@ class FreezeBody(BaseModel):
 @router.patch("/{source_id}/freeze")
 async def set_source_frozen(source_id: str, body: FreezeBody, uid: str = Depends(current_user_id)):
     """Set a source aside, or bring it back. Does not reprocess or delete it."""
-    await _get_owned_source(source_id, uid)
+    doc = await _get_owned_source(source_id, uid)
+    if doc.get("type") == "cefr" and doc.get("status") != "done":
+        raise HTTPException(409, "Finish adding this CEFR level first.")
     await db.sources().update_one(
         {"_id": oid(source_id), "userId": uid},
         {"$set": {"frozen": bool(body.frozen), "updatedAt": now()}},
@@ -373,6 +375,10 @@ async def delete_source(
         request.query_params, ("keepExtractedData", "keep_extracted_data"), True,
     )
     doc = await _get_owned_source(source_id, uid)
+    if doc.get("type") == "cefr" and await db.sources().find_one(
+        {"_id": doc["_id"], "userId": uid, "importLeaseUntil": {"$gt": now()}}, {"_id": 1},
+    ):
+        raise HTTPException(409, "This CEFR level is still being added.")
     await cancel_jobs_for_source(uid, source_id)
     if doc.get("s3Key"):
         import asyncio
@@ -393,7 +399,9 @@ async def reprocess(
     reset_extracted_data = read_bool(
         request.query_params, ("resetExtractedData", "reset_extracted_data"), False,
     )
-    await _get_owned_source(source_id, uid)
+    source = await _get_owned_source(source_id, uid)
+    if source.get("type") == "cefr":
+        raise HTTPException(409, "CEFR reference entries are already structured.")
     await _limit_imports(uid)
     await cancel_jobs_for_source(uid, source_id)
     await db.source_chunks().delete_many({"sourceId": source_id})

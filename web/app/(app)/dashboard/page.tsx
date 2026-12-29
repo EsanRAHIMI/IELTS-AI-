@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AcademicHome } from "@/components/academic-home";
 import { useApiData } from "@/hooks/useApiData";
 import type { Dashboard } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,16 @@ export default function DashboardPage() {
   const { data, loading, error } = useApiData<Dashboard>("/dashboard");
   const { data: step, loading: stepLoading } = useApiData<PrepStep>("/orientation");
 
-  if (loading || stepLoading) {
+  return <div className="space-y-4">
+    <AcademicHome />
+    <DashboardDetails data={data} step={step} loading={loading || stepLoading} error={error} />
+  </div>;
+}
+
+function DashboardDetails({data, step, loading, error}: {
+  data: Dashboard | null; step: PrepStep | null; loading: boolean; error: string | null;
+}) {
+  if (loading) {
     return (
       <div className="grid gap-3 lg:grid-cols-3">
         <Skeleton className="h-16 lg:col-span-3" />

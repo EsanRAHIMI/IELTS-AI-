@@ -42,3 +42,10 @@ export function promptFor(skill: Skill, week: number) {
       return `Describe how ${topic} affects your area. Prepare for one minute, speak for two, then listen back for pauses and unclear examples.`;
   }
 }
+
+export function nextSkill(today: Assignment, minutes: Numbers) {
+  const planned = skills.filter(skill => today.minutes[skill] > 0);
+  if (today.focus && planned.includes(today.focus) && !minutes[today.focus]) return today.focus;
+  if (today.activity === "practice" && planned.includes("writing") && !minutes.writing) return "writing";
+  return planned.find(skill => !minutes[skill]);
+}

@@ -1,8 +1,11 @@
 "use client";
 
+import Link from "next/link";
+
 import { useEffect, useRef, useState, useMemo, type ReactNode } from "react";
 import { UploadCloud, Link2, FileText, RefreshCw, Trash2, CheckCircle2, AlertCircle, AlertTriangle, ScanLine, Layers, Download, Eye, Square, Snowflake } from "lucide-react";
 import { api, BASE_URL, getToken, uploadWithProgress } from "@/lib/api";
+import { CefrSources } from "@/components/cefr-sources";
 import { useApiData } from "@/hooks/useApiData";
 import type { Source, Job, SourceDeleteImpact } from "@/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -210,6 +213,7 @@ export default function ImportPage() {
 
   return (
     <div className="page-stack lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
+      <CefrSources onImported={reload} />
       <Card>
         <CardHeader><CardTitle>Add a source</CardTitle></CardHeader>
         <CardContent>
@@ -317,7 +321,8 @@ export default function ImportPage() {
                   </button>
                   <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
                     {(s.originalFileName || s.type).toString()} · {s.type.toUpperCase()} ·{" "}
-                    {s.stats?.wordsExtracted ?? 0} words · {s.stats?.phrasesExtracted ?? 0} phrases
+                    {s.stats?.wordsExtracted ?? 0} words · {s.type === "cefr"
+                      ? `${s.stats?.patternsExtracted ?? 0} sentences` : `${s.stats?.phrasesExtracted ?? 0} phrases`}
                     {s.frozen ? " · Frozen" : ""}
                   </p>
                 </div>
@@ -327,6 +332,10 @@ export default function ImportPage() {
                 className="mt-3"
                 {...sourceWork(s.status, s.status === "error" ? (job?.error || lastLog) : lastLog)}
               />
+              {s.cefrLevel && s.status === "done" && !s.frozen && <div className="mt-2 flex flex-wrap gap-x-4 text-sm">
+                <Link className="inline-flex min-h-11 items-center underline" href={`/vocabulary?cefr=${s.cefrLevel}`}>Words</Link>
+                <Link className="inline-flex min-h-11 items-center underline" href={`/patterns?cefr=${s.cefrLevel}`}>Sentences</Link>
+              </div>}
               <div className="mt-3 grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
                 <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setPreviewId(s.id)}>
                   <Eye className="h-3.5 w-3.5" /> Review
@@ -346,13 +355,15 @@ export default function ImportPage() {
                     <Download className="h-3.5 w-3.5" /> Original file
                   </Button>
                 )}
+                {s.type !== "cefr" && <>
                 <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setActiveJob(s.id)}>
                   <FileText className="h-3.5 w-3.5" /> Logs
                 </Button>
                 <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setReprocessId(s.id)}>
                   <RefreshCw className="h-3.5 w-3.5" /> Reprocess
                 </Button>
-                {["pending", "processing"].includes(s.status) && (
+                </>}
+                {s.type !== "cefr" && ["pending", "processing"].includes(s.status) && (
                   <Button
                     variant="outline"
                     size="sm"

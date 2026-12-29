@@ -79,3 +79,71 @@ def test_publication_private_progress_and_reset_scope(monkeypatch):
         assert client.get(f"{API_PREFIX}/sources").json()["total"] == 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_imported_cefr_source_keeps_provenance_and_reuses_study(monkeypatch):
+    import asyncio
+    from mongomock.collection import BulkOperationBuilder
+    from utils.serialization import now
+
+    # PyMongo adds sort=None to bulk updates. mongomock 4.3 predates this
+    # optional argument; the production server is sent the unchanged operation.
+    add_update = BulkOperationBuilder.add_update
+
+    def mock_add_update(self, *args, sort=None, **kwargs):
+        assert sort is None
+        return add_update(self, *args, **kwargs)
+
+    monkeypatch.setattr(BulkOperationBuilder, "add_update", mock_add_update)
+    store = AsyncMongoMockClient().practice
+    monkeypatch.setattr(db, "_db", store)
+    word = {"text": "Resilience", "meaning": "تاب‌آوری", "kind": "word", "category": "Nouns", "page": 4}
+    sentence = {"text": "Practice takes time.", "meaning": "تمرین زمان می‌برد.", "kind": "sentence",
+                "category": "Useful sentences", "page": 8}
+
+    async def seed():
+        await store.academic_library.insert_one({
+            "_id": "active", "items": {"A1": [word, sentence], "B2": [word]}, "counts": {"A1": 2, "B2": 1},
+        })
+        await store.vocabulary.insert_one({
+            "userId": "reader", "lemma": "resilience", "word": "resilience",
+            "persianMeaning": "معنای قبلی", "status": "learning", "updatedAt": now(),
+        })
+
+    asyncio.run(seed())
+    client = TestClient(app)
+    base = f"{API_PREFIX}/academic/library"
+    user = {"id": "reader", "email": "learner@example.org"}
+    assert client.post(base + "/import/A1").status_code == 401
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        filtered = client.get(base + "/items/A1", params={"kind": "word", "q": "تاب", "category": "Nouns"})
+        assert filtered.json()["total"] == 1
+        assert client.get(base + "/items/A1?kind=sentence").json()["items"][0]["id"] == 1
+        first = client.post(base + "/import/A1")
+        assert first.status_code == 200
+        assert first.json()["wordsExtracted"] == 1
+        assert first.json()["patternsExtracted"] == 1
+        assert client.post(base + "/import/A1").json()["alreadyImported"]
+        assert client.post(base + "/import/B2").status_code == 200
+        sources = client.get(f"{API_PREFIX}/sources").json()["items"]
+        assert {source["cefrLevel"] for source in sources} == {"A1", "B2"}
+        assert all(source["status"] == "done" and not source["frozen"] for source in sources)
+        words = client.get(f"{API_PREFIX}/vocabulary?cefr=A1").json()["items"]
+        assert len(words) == 1
+        assert words[0]["persianMeaning"] == "معنای قبلی"
+        assert words[0]["status"] == "learning"
+        assert {(ref["level"], ref["page"], ref["meaning"]) for ref in words[0]["cefrRefs"]} == {
+            ("A1", 4, "تاب‌آوری"), ("B2", 4, "تاب‌آوری"),
+        }
+        pattern = client.get(f"{API_PREFIX}/patterns?cefr=A1").json()["items"][0]
+        card = client.post(f"{API_PREFIX}/study/cards", json={"type": "sentence_pattern", "refId": pattern["id"]})
+        assert card.status_code == 201
+        cards = client.get(f"{API_PREFIX}/study/cards").json()["items"]
+        assert cards[0]["back"]["persianMeaning"] == sentence["meaning"]
+        user = {"id": "another", "email": "another@example.org"}
+        assert client.get(f"{API_PREFIX}/sources").json()["total"] == 0
+        assert client.get(f"{API_PREFIX}/vocabulary?cefr=A1").json()["total"] == 0
+        assert client.get(base + "/items/A1?kind=sentence").json()["total"] == 1
+    finally:
+        app.dependency_overrides.clear()

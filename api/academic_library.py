@@ -12,6 +12,8 @@ import database as db
 from auth.dependencies import current_user_id, get_current_user
 from jobs.processor import cancel_jobs_for_source
 from storage import s3_service
+from sources.cefr_import import attach_level
+from utils.serialization import now
 
 router = APIRouter(prefix="/academic/library", tags=["academic"])
 Level = Literal["A1", "A2", "B1", "B2", "C1", "C2"]
@@ -64,6 +66,9 @@ async def catalog(projection=None):
 @router.get("")
 async def overview(user: dict = Depends(get_current_user)):
     active = await catalog({"counts": 1})
+    imported = {source["cefrLevel"]: str(source["_id"]) async for source in db.sources().find(
+        {"userId": user["id"], "type": "cefr", "status": "done"}, {"cefrLevel": 1},
+    )}
     learner = await db.col("academic_learners").find_one({"_id": user["id"]}) or {}
     return {
         "available": active is not None,
@@ -71,6 +76,7 @@ async def overview(user: dict = Depends(get_current_user)):
         "levels": [
             {
                 "level": level,
+                "sourceId": imported.get(level),
                 "total": active["counts"][level],
                 "known": len(learner.get("known", {}).get(level, [])),
                 "documents": [f"{level}-{role}" for role in ROLES],
@@ -91,19 +97,35 @@ async def set_level(body: LearnerLevel, uid: str = Depends(current_user_id)):
 @router.get("/items/{level}")
 async def items(
     level: Level, start: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
-    due: bool = False, uid: str = Depends(current_user_id),
+    due: bool = False, kind: Literal["word", "sentence"] | None = None,
+    q: str | None = Query(None, max_length=120), category: str | None = Query(None, max_length=100),
+    uid: str = Depends(current_user_id),
 ):
     active = await catalog({f"items.{level}": 1})
     if not active:
         return {"items": [], "total": 0}
     learner = await db.col("academic_learners").find_one({"_id": uid}) or {}
     known = set(learner.get("known", {}).get(level, []))
+    query = (q or "").strip().casefold()
+    matches = [(index, row) for index, row in enumerate(active["items"][level])
+               if (kind is None or row["kind"] == kind)]
+    categories = sorted({row["category"] for _, row in matches}, key=str.casefold)
     entries = [
         {**row, "id": index, "known": index in known}
-        for index, row in enumerate(active["items"][level])
-        if not due or index not in known
+        for index, row in matches
+        if (not due or index not in known)
+        and (not category or row["category"] == category)
+        and (not query or query in row["text"].casefold() or query in row["meaning"].casefold())
     ]
-    return {"items": entries[start:start + limit], "total": len(entries)}
+    return {"items": entries[start:start + limit], "total": len(entries), "categories": categories}
+
+
+@router.post("/import/{level}")
+async def import_level(level: Level, uid: str = Depends(current_user_id)):
+    active = await catalog({f"items.{level}": 1})
+    if not active:
+        raise HTTPException(404, "The CEFR library is unavailable.")
+    return await attach_level(uid, level, active["items"][level])
 
 
 @router.put("/items/{level}/{item_id}")
@@ -177,6 +199,8 @@ async def reset(body: Reset, user: dict = Depends(get_current_user)):
         raise HTTPException(422, "Enter the email of your signed-in account.")
     uid = user["id"]
     scope = {"userId": uid}
+    if await db.sources().find_one({**scope, "type": "cefr", "importLeaseUntil": {"$gt": now()}}):
+        raise HTTPException(409, "A CEFR level is being added. Wait for it to finish and try again.")
     async for source in db.sources().find(scope):
         await cancel_jobs_for_source(uid, str(source["_id"]))
         key = source.get("s3Key")

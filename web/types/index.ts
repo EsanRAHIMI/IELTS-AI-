@@ -23,6 +23,14 @@ export interface User {
   settings: UserSettings;
 }
 
+export interface CefrReference {
+  sourceId: string;
+  level: string;
+  category: string;
+  page: number;
+  meaning: string;
+}
+
 export interface Word {
   id: string;
   word: string;
@@ -43,6 +51,7 @@ export interface Word {
   hidden?: boolean;
   aiEnriched?: boolean;
   sources?: { id: string; title: string; type: string }[];
+  cefrRefs?: CefrReference[];
 }
 
 export interface Phrase {
@@ -68,6 +77,8 @@ export interface Pattern {
   section: string;
   priorityScore: number;
   usefulness: number;
+  persianMeaning?: string;
+  cefrRefs?: CefrReference[];
   notes?: string;
   status: string;
 }
@@ -75,6 +86,7 @@ export interface Pattern {
 export interface Source {
   id: string;
   type: string;
+  cefrLevel?: string;
   title: string;
   status: string;
   charCount?: number;
