@@ -1,55 +1,80 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, BookOpen, Download, Layers3 } from "lucide-react";
 import { api, BASE_URL, getToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { inputStyle } from "./study-content";
 
 type Level = { level: string; total: number; known: number; documents: string[] };
 type Summary = { available: boolean; level: string; levels: Level[] };
 type Item = { id: number; text: string; meaning: string; category: string; page: number; kind: string; known: boolean };
 type Page = { items: Item[]; total: number };
-const PAGE_SIZE = 15;
+type View = "overview" | "review" | "books" | "browse";
+const PAGE_SIZE = 12;
 const docLabels = ["Reference book", "Workbook", "Mastery test", "Answer key"];
-const options = ["A1", "A2", "B1", "B2", "C1", "C2"];
 
-export function Library() {
+export function Library({ initialView }: { initialView: Exclude<View, "browse"> }) {
+  const [view, setView] = useState<View>(initialView);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [start, setStart] = useState(0);
-  const [mode, setMode] = useState<"review" | "browse">("review");
+  const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-
-  async function refreshSummary() {
-    setSummary(await api<Summary>("/academic/library"));
-  }
-
-  useEffect(() => { refreshSummary().catch(e => setStatus(e.message)); }, []);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const cardHeading = useRef<HTMLHeadingElement>(null);
+  const level = summary?.levels.find(row => row.level === summary.level);
+  const levelName = level?.level;
+  const item = page?.items[0];
 
   useEffect(() => {
-    if (!summary?.available) return;
-    let current = true;
+    let cancelled = false;
+    api<Summary>("/academic/library")
+      .then(data => { if (!cancelled) setSummary(data); })
+      .catch(error => { if (!cancelled) setError(error.message); });
+    return () => { cancelled = true; };
+  }, [retry]);
+
+  useEffect(() => {
+    if (!levelName || !(view === "review" || view === "browse")) return;
+    let cancelled = false;
     setPage(null);
-    api<Page>("/academic/library/items/" + summary.level, { query: { start, limit: PAGE_SIZE, due: mode === "review" } })
-      .then(next => { if (current) setPage(next); }).catch(e => { if (current) setStatus(e.message); });
-    return () => { current = false; };
-  }, [summary, start, mode]);
+    api<Page>(`/academic/library/items/${levelName}`, {
+      query: { start, limit: view === "review" ? 1 : PAGE_SIZE, due: view === "review" },
+    }).then(data => {
+      if (cancelled) return;
+      if (!data.items.length && start) setStart(0);
+      else setPage(data);
+    }).catch(error => { if (!cancelled) setError(error.message); });
+    return () => { cancelled = true; };
+  }, [levelName, start, view, retry]);
+
+  useEffect(() => {
+    if (view === "review" && item) cardHeading.current?.focus();
+  }, [view, item?.id]);
+
+  function changeView(next: View) {
+    setStart(0);
+    setRevealed(false);
+    setError("");
+    setView(next);
+  }
 
   async function perform(operation: () => Promise<void>) {
     setBusy(true);
-    setStatus("");
+    setError("");
     try { await operation(); }
-    catch (error) { setStatus((error as Error).message); }
+    catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
 
-  async function openPdf(document: string) {
-    const res = await fetch(`${BASE_URL}/academic/library/pdf/${document}`, {
+  async function downloadPdf(document: string) {
+    const response = await fetch(`${BASE_URL}/academic/library/pdf/${document}`, {
       headers: { Authorization: `Bearer ${getToken()}` },
     });
-    if (!res.ok) throw new Error("This PDF could not be downloaded.");
-    const url = URL.createObjectURL(await res.blob());
+    if (!response.ok) throw new Error("Could not download this PDF. Try again.");
+    const url = URL.createObjectURL(await response.blob());
     const link = window.document.createElement("a");
     link.href = url;
     link.download = document + ".pdf";
@@ -57,53 +82,115 @@ export function Library() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const level = summary?.levels.find(row => row.level === summary.level);
-  return <Card><CardContent className="space-y-4 p-5">
-    <h2 className="text-xl font-semibold">CEFR study library</h2>
-    {summary && !summary.available && <p className="text-sm">The CEFR library is awaiting publication.</p>}
-    {level && <div className="space-y-4">
-      <label>Study level <select className="rounded border bg-background p-1" disabled={busy}
-        value={level.level} onChange={event => {
-          const value = event.target.value;
+  function mark(row: Item) {
+    if (!level || !summary) return;
+    void perform(async () => {
+      await api(`/academic/library/items/${level.level}/${row.id}`, { method: "PUT", body: { known: !row.known } });
+      setSummary({
+        ...summary,
+        levels: summary.levels.map(entry => entry.level === level.level
+          ? { ...entry, known: entry.known + (row.known ? -1 : 1) } : entry),
+      });
+      setRevealed(false);
+      if (view === "review") {
+        setPage(null);
+        if (start && page && start >= page.total - 1) setStart(0);
+        else setRetry(value => value + 1);
+      } else {
+        setPage(previous => previous && { ...previous, items: previous.items.map(entry => entry.id === row.id
+          ? { ...entry, known: !entry.known } : entry) });
+      }
+    });
+  }
+
+  const title = { overview: "Study resources", review: "Vocabulary review", books: "Level PDFs", browse: "All entries" }[view];
+  return <section className="space-y-4" aria-labelledby="library-title">
+    {view !== "overview" && <button className="-ml-2 flex min-h-11 items-center gap-2 px-2 text-sm text-muted-foreground"
+      type="button" disabled={busy} onClick={() => changeView("overview")}><ArrowLeft size={16} aria-hidden="true" /> All resources</button>}
+    <div className="flex items-center justify-between gap-3">
+      <h2 id="library-title" className="text-xl font-semibold">{title}</h2>
+      {level && <label className="shrink-0">
+        <span className="sr-only">Study level</span>
+        <select className={inputStyle} value={level.level} disabled={busy} onChange={event => {
+          const next = event.target.value;
           void perform(async () => {
-            await api("/academic/library/level", {method:"PUT", body:{level:value}});
+            await api("/academic/library/level", { method: "PUT", body: { level: next } });
             setStart(0);
-            await refreshSummary();
+            setRevealed(false);
+            setSummary(previous => previous && { ...previous, level: next });
           });
         }}>
-        {options.map(value => <option key={value}>{value}</option>)}
-      </select></label>
-      <p className="text-sm">{level.known} of {level.total} entries marked known · {level.level}</p>
-      <progress className="w-full" aria-label={`${level.level} progress`} value={level.known} max={level.total} />
-      <div className="flex flex-wrap gap-2">
-        {level.documents.map((document, i) => <Button key={document} disabled={busy} variant="outline"
-          onClick={() => void perform(() => openPdf(document))}>{docLabels[i]}</Button>)}
+          {summary?.levels.map(option => <option key={option.level}>{option.level}</option>)}
+        </select>
+      </label>}
+    </div>
+    {!summary && !error && <p role="status" className="text-sm text-muted-foreground">Loading resources…</p>}
+    {summary && !summary.available && <p className="text-sm text-muted-foreground">The study library is unavailable.</p>}
+    {level && view === "overview" && <div className="space-y-3">
+      <div className="rounded-2xl border bg-card p-5">
+        <span className="text-sm text-muted-foreground">{level.level} vocabulary</span>
+        <p className="mt-1 text-lg font-semibold tabular-nums">{level.known.toLocaleString("en")} learned</p>
+        <progress className="mt-3 h-2 w-full overflow-hidden rounded-full bg-secondary [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-secondary [&::-webkit-progress-value]:bg-accent"
+          value={level.known} max={level.total} aria-label={`${level.known} of ${level.total} entries learned`} />
+        <Button className="mt-4 w-full justify-between" variant="accent" onClick={() => changeView("review")}>
+          Start review <ArrowRight size={16} aria-hidden="true" />
+        </Button>
       </div>
-      <p className="text-sm">On practice days, review the next set and use the workbook for your priority skill. On mock days, take the mastery test and use the answer key to check it.</p>
-      <div className="flex gap-2">
-        <Button variant={mode === "review" ? "default" : "outline"} onClick={() => { setMode("review"); setStart(0); }}>Next review</Button>
-        <Button variant={mode === "browse" ? "default" : "outline"} onClick={() => { setMode("browse"); setStart(0); }}>All entries</Button>
+      <div className="divide-y rounded-xl border bg-card">
+        <button className="flex min-h-12 w-full items-center gap-3 px-4 text-left text-sm font-medium hover:bg-secondary"
+          type="button" onClick={() => changeView("books")}><BookOpen size={17} aria-hidden="true" /> Level PDFs</button>
+        <button className="flex min-h-12 w-full items-center gap-3 px-4 text-left text-sm font-medium hover:bg-secondary"
+          type="button" onClick={() => changeView("browse")}><Layers3 size={17} aria-hidden="true" /> Browse all entries</button>
       </div>
-      {page?.total === 0 && <p>There are no remaining entries in this view.</p>}
-      {page && <ul className="space-y-2">
-        {page.items.map(item => <li key={item.id} className="rounded-md border p-3">
-          <details>
-            <summary className="cursor-pointer font-medium">{item.text}</summary>
-            <p dir="rtl" lang="fa" className="my-2">{item.meaning}</p>
-            <p className="text-sm text-muted-foreground">{level.level} · {item.category} · Reference book p. {item.page}</p>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void perform(async () => {
-              await api(`/academic/library/items/${level.level}/${item.id}`, {method:"PUT", body:{known:!item.known}});
-              setStart(0);
-              await refreshSummary();
-            })}>{item.known ? "Review again" : "Mark known"}</Button>
+    </div>}
+    {level && view === "books" && <ul className="divide-y rounded-xl border bg-card">
+      {level.documents.map((document, index) => <li key={document}>
+        <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between px-4 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+          onClick={() => void perform(() => downloadPdf(document))}>
+          {docLabels[index]} <Download size={16} aria-hidden="true" />
+        </button>
+      </li>)}
+    </ul>}
+    {level && (view === "review" || view === "browse") && !page && !error && (
+      <p role="status" className="text-sm text-muted-foreground">Loading entries…</p>
+    )}
+    {page?.total === 0 && <p className="rounded-xl border p-4 text-sm">There are no entries left in this view.</p>}
+    {view === "review" && level && item && <div className="space-y-4">
+      <div className="min-h-44 rounded-2xl border bg-card p-5">
+        <p className="text-xs text-muted-foreground">{level.level} · {item.category}</p>
+        <h3 ref={cardHeading} tabIndex={-1} className="mt-3 break-words text-2xl font-semibold tracking-tight focus:outline-none">{item.text}</h3>
+        {revealed && <p dir="rtl" lang="fa" className="mt-4 break-words border-t pt-4 text-lg">{item.meaning}</p>}
+      </div>
+      {revealed ? <div className="grid grid-cols-2 gap-2">
+        <Button variant="outline" disabled={busy || !page || page.total < 2} onClick={() => {
+          setRevealed(false);
+          setStart((start + 1) % (page?.total || 1));
+        }}>Still learning</Button>
+        <Button variant="accent" disabled={busy} onClick={() => mark(item)}>Mark known</Button>
+      </div> : <Button className="w-full" variant="accent" onClick={() => setRevealed(true)}>Show meaning</Button>}
+    </div>}
+    {view === "browse" && level && page && page.total > 0 && <div className="space-y-3">
+      <ul className="divide-y rounded-xl border bg-card">
+        {page.items.map(row => <li key={row.id} className="px-4">
+          <details className="open:pb-4">
+            <summary className="cursor-pointer break-words py-3 text-sm font-medium">{row.text}</summary>
+            <p dir="rtl" lang="fa" className="my-2 break-words">{row.meaning}</p>
+            <p className="mb-2 text-xs text-muted-foreground">{level.level} · {row.category} · Reference book p. {row.page}</p>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => mark(row)}>{row.known ? "Review again" : "Mark known"}</Button>
           </details>
         </li>)}
-      </ul>}
-      {page && <div className="flex gap-2">
-        <Button disabled={!start} variant="outline" onClick={() => setStart(Math.max(0, start - PAGE_SIZE))}>Previous</Button>
-        <Button disabled={start + PAGE_SIZE >= page.total} variant="outline" onClick={() => setStart(start + PAGE_SIZE)}>Next</Button>
-      </div>}
+      </ul>
+      <div className="flex items-center justify-between gap-2">
+        <Button variant="outline" disabled={!start || busy} onClick={() => setStart(Math.max(0, start - PAGE_SIZE))}>Previous</Button>
+        <span className="text-xs tabular-nums text-muted-foreground">{start + 1}–{Math.min(start + PAGE_SIZE, page.total)}</span>
+        <Button variant="outline" disabled={start + PAGE_SIZE >= page.total || busy} onClick={() => setStart(start + PAGE_SIZE)}>Next</Button>
+      </div>
     </div>}
-    {status && <p role="status">{status}</p>}
-  </CardContent></Card>;
+    {error && <div role="alert" className="rounded-lg border px-4 py-3 text-sm">
+      <p>{error}</p>
+      {(!summary || (!page && (view === "review" || view === "browse"))) && (
+        <Button className="mt-2" variant="outline" onClick={() => { setError(""); setRetry(value => value + 1); }}>Retry</Button>
+      )}
+    </div>}
+  </section>;
 }

@@ -1,156 +1,228 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, Clock, Headphones, LibraryBig,
+  ListChecks, Mic, PenLine, TrendingUp,
+} from "lucide-react";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Library } from "./library";
+import { Progress } from "./progress";
+import { blankMinutes, inputStyle, names, promptFor, skills, total, weeks } from "./study-content";
+import type { Skill, StudyEntry, StudyState } from "./study-content";
 
-const skills = ["listening", "reading", "writing", "speaking"] as const;
-type Skill = (typeof skills)[number];
-type Numbers = Record<Skill, number>;
-type Result = { date: string; minutes: Numbers; bands: Numbers | null; notes: string };
-type Assignment = { date: string; week: number; day: number; focus: Skill | null;
-  minutes: Numbers; activity: "practice" | "review" | "mock"; cycleComplete: boolean;
-  sourcePractice?: {level: string; items: number; book: string} };
-type State = { today: Assignment; tomorrow: Assignment; current: Result | null; history: Result[] };
+const sections = [
+  { name: "Today", icon: ListChecks },
+  { name: "Resources", icon: LibraryBig },
+  { name: "Progress", icon: TrendingUp },
+] as const;
 
-const names = { listening: "Listening", reading: "Reading", writing: "Writing", speaking: "Speaking" };
-const blankMinutes = { listening: 0, reading: 0, writing: 0, speaking: 0 };
+const skillIcons = { listening: Headphones, reading: BookOpen, writing: PenLine, speaking: Mic };
 
-function total(values: Numbers) {
-  return skills.reduce((sum, name) => sum + values[name], 0);
-}
-
-function AssignmentDetails({ plan }: { plan: Assignment }) {
-  return <div>
-    <p className="font-medium">{plan.date} · {plan.cycleComplete ? "Maintenance" : `Week ${plan.week}, day ${plan.day}`} · {plan.activity}</p>
-    <p className="text-sm">{skills.filter(skill => plan.minutes[skill]).map(skill =>
-      `${names[skill]} ${plan.minutes[skill]} min`).join(" · ")}
-      {plan.activity === "practice" && " · CEFR review 15 min"}
-    </p>
-    {plan.sourcePractice && <p className="text-sm">
-      CEFR {plan.sourcePractice.level} · {plan.sourcePractice.book} · {plan.sourcePractice.items} new review entries
-    </p>}
-    {plan.focus && <p className="text-sm">Priority skill · {names[plan.focus]}</p>}
-  </div>;
-}
-
-export function AccountPractice({ email, onWeek }: { email: string; onWeek: (week: number) => void }) {
-  const [state, setState] = useState<State | null>(null);
-  const [minutes, setMinutes] = useState<Numbers>(blankMinutes);
-  const [bands, setBands] = useState<Partial<Numbers>>({});
-  const [notes, setNotes] = useState("");
+export function AccountPractice({ email }: { email: string }) {
+  const [section, setSection] = useState<(typeof sections)[number]["name"]>("Today");
+  const [resourceView, setResourceView] = useState<"overview" | "review" | "books">("overview");
+  const [state, setState] = useState<StudyState | null>(null);
+  const [selected, setSelected] = useState<Skill | null>(null);
+  const [duration, setDuration] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [confirmation, setConfirmation] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const exercise = useRef<HTMLElement>(null);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-  function apply(next: State) {
-    setState(next);
-    setMinutes(next.current?.minutes ?? blankMinutes);
-    setBands(next.current?.bands ?? {});
-    setNotes(next.current?.notes ?? "");
-    onWeek(next.today.week - 1);
-  }
-
   async function load() {
-    setBusy(true);
-    setNotice("");
+    setLoadFailed(false);
     try {
-      apply(await api<State>("/academic", { query: { tz } }));
-    } catch (error) { setNotice((error as Error).message); }
-    finally { setBusy(false); }
-  }
-
-  useEffect(() => { void load(); }, [email, tz]); // Reopen the signed-in learner's current date.
-
-  async function save() {
-    const count = skills.filter(skill => bands[skill] !== undefined).length;
-    if (count !== 0 && count !== skills.length) {
-      setNotice("Enter all four mock bands or clear the band inputs before saving.");
-      return;
+      setState(await api<StudyState>("/academic", { query: { tz } }));
+    } catch {
+      setLoadFailed(true);
     }
+  }
+
+  useEffect(() => { void load(); }, [tz]);
+
+  useEffect(() => {
+    if (selected && section === "Today") exercise.current?.focus();
+  }, [selected, section]);
+
+  const today = state?.today;
+  const current: StudyEntry = state?.current ?? { minutes: blankMinutes, bands: null, notes: "" };
+  const plannedSkills = today ? skills.filter(skill => today.minutes[skill] > 0) : [];
+  const recommended = plannedSkills.find(skill => skill === today?.focus && !current.minutes[skill])
+    ?? (today?.activity === "practice" && !current.minutes.writing ? "writing" : undefined)
+    ?? plannedSkills.find(skill => !current.minutes[skill]);
+  const studied = plannedSkills.filter(skill => current.minutes[skill] > 0).length;
+  const showMock = today?.activity === "mock" && !!today.sourcePractice && studied === 0;
+
+  async function save(entry: StudyEntry) {
+    if (!today) return false;
     setBusy(true);
     setNotice("");
     try {
-      apply(await api<State>("/academic/today", {
-        method: "PUT", query: { tz }, body: { date: state?.today.date, bands: count ? bands : null, minutes, notes },
-      }));
-      setNotice("Saved. Tomorrow’s plan now includes your latest practice.");
-    } catch (error) { setNotice((error as Error).message); }
-    finally { setBusy(false); }
+      const updated = await api<StudyState>("/academic/today", {
+        method: "PUT", query: { tz }, body: { ...entry, date: today.date },
+      });
+      setState(updated);
+      setNotice("Saved · Tomorrow’s plan updated");
+      return true;
+    } catch (error) {
+      setNotice((error as Error).message || "Your practice could not be saved. Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function reset() {
-    setBusy(true);
+  function openTask(skill: Skill) {
     setNotice("");
-    try {
-      await api("/academic/library/reset", { method: "POST", body: { email, confirmation } });
-      window.location.reload();
-    } catch (error) { setNotice((error as Error).message); }
-    finally { setBusy(false); }
+    setDuration(String(current.minutes[skill] || today?.minutes[skill] || ""));
+    if (selected === skill) exercise.current?.focus();
+    else setSelected(skill);
   }
 
-  return <div className="space-y-5">
-    <Card><CardContent className="space-y-4 p-5">
-      <h2 className="text-xl font-semibold">Your daily practice</h2>
-      {!state && <Button disabled={busy} onClick={load}>{busy ? "Loading…" : "Load practice"}</Button>}
-      {state && <>
-        <AssignmentDetails plan={state.today} />
-        <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {skills.map(skill => <fieldset key={skill} className="min-w-0 space-y-2">
-              <legend className="font-medium">{names[skill]}</legend>
-              <label className="block text-sm">{names[skill]} minutes
-                <input type="number" min={0} max={600} required value={minutes[skill]} className="block w-full rounded border bg-background p-2"
-                  onChange={event => setMinutes({...minutes, [skill]: Number(event.target.value)})} />
-              </label>
-              <label className="block text-sm">{names[skill]} band
-                <select value={bands[skill] ?? ""} className="block w-full rounded border bg-background p-2"
-                  onChange={event => setBands({...bands, [skill]: event.target.value === "" ? undefined : Number(event.target.value)})}>
-                  <option value="">Unrated</option>
-                  {Array.from({length:19}, (_, i) => <option key={i} value={i / 2}>{(i / 2).toFixed(1)}</option>)}
-                </select>
-              </label>
-            </fieldset>)}
-          </div>
-          <label className="block text-sm">Practice notes
-            <textarea className="block w-full rounded border bg-background p-2" rows={2} maxLength={1500}
-              value={notes} onChange={event => setNotes(event.target.value)} />
-          </label>
-          <Button type="submit" disabled={busy}>Save today’s practice</Button>
-        </form>
-        <section className="space-y-1" aria-label="Tomorrow">
-          <h3 className="font-semibold">Tomorrow</h3>
-          <AssignmentDetails plan={state.tomorrow} />
-        </section>
-        {state.history.length > 0 && <details open>
-          <summary className="cursor-pointer font-semibold">Practice history</summary>
-          <ul className="mt-2 space-y-2 text-sm">
-            {state.history.map(row => <li key={row.date}>
-              <p>{row.date} · {total(row.minutes)} min
-                {row.bands && ` · Overall ${(Math.round(total(row.bands) / 2) / 2).toFixed(1)}`}
-              </p>
-              {row.bands && <p>{skills.map(skill => `${names[skill]} ${row.bands?.[skill].toFixed(1)}`).join(" · ")}</p>}
-              {row.notes && <p className="whitespace-pre-wrap text-muted-foreground">{row.notes}</p>}
-            </li>)}
-          </ul>
-        </details>}
-      </>}
-      <p role="status">{notice}</p>
-    </CardContent></Card>
-    <Library />
-    <details open={resetOpen} onToggle={event => setResetOpen(event.currentTarget.open)} className="rounded-lg border p-4">
-      <summary className="cursor-pointer">Reset my study data</summary>
-      <p className="my-2 text-sm">Permanently delete your imported sources, vocabulary, cards, scores and study history for {email}.</p>
-      <label className="text-sm">Type DELETE STUDY DATA to confirm
-        <input className="block w-full rounded border bg-background p-2" value={confirmation}
-          onChange={event => setConfirmation(event.target.value)} />
-      </label>
-      <Button className="mt-2" variant="destructive" disabled={busy || confirmation !== "DELETE STUDY DATA"} onClick={reset}>Delete my study data</Button>
-      {notice && <p role="status">{notice}</p>}
-    </details>
-  </div>;
+  function openResources(view: typeof resourceView) {
+    setResourceView(view);
+    setSection("Resources");
+  }
+
+  return (
+    <main className="mx-auto max-w-xl px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6">
+      <header>
+        <Link href="/dashboard" className="-ml-2 inline-flex min-h-11 items-center gap-2 px-2 text-sm text-muted-foreground">
+          <ArrowLeft size={17} aria-hidden="true" /> Home
+        </Link>
+        <div className="mb-4 flex items-end justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">IELTS Academic</h1>
+          {today && <span className="pb-0.5 text-right text-xs text-muted-foreground">
+            {today.cycleComplete ? "Maintenance" : `Week ${today.week} · Day ${today.day}`}
+          </span>}
+        </div>
+      </header>
+
+      <nav aria-label="Academic sections" className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-secondary p-1">
+        {sections.map(({name, icon: Icon}) => (
+          <button key={name} type="button" aria-pressed={section === name}
+            className={cn("flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              section === name ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}
+            disabled={busy} onClick={() => {
+              setNotice("");
+              setResourceView("overview");
+              if (name === "Today" && section !== "Today") void load();
+              setSection(name);
+            }}>
+            <Icon size={15} aria-hidden="true" /> {name}
+          </button>
+        ))}
+      </nav>
+
+      {section === "Resources" ? <Library initialView={resourceView} /> : !state || !today ? (
+        <div role="status" className="rounded-xl border p-4 text-sm">
+          {loadFailed ? <><p>Could not load today’s plan.</p><Button className="mt-3" variant="outline" onClick={load}>Try again</Button></>
+           : "Loading your plan…"}
+        </div>
+      ) : section === "Progress" ? (
+        <Progress state={state} email={email} busy={busy} save={save} notice={notice} />
+      ) : (
+        <div className="space-y-4">
+          {selected ? (
+            <section ref={exercise} tabIndex={-1} aria-labelledby="practice-title" className="rounded-2xl border bg-card p-5 focus:outline-none">
+              <button className="-ml-2 mb-2 flex min-h-11 items-center gap-2 px-2 text-sm text-muted-foreground"
+                onClick={() => setSelected(null)} type="button"><ArrowLeft size={16} aria-hidden="true" /> Today’s plan</button>
+              <h2 id="practice-title" className="text-xl font-semibold">{names[selected]} practice</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{today.minutes[selected] || 0} min planned</p>
+              <p className="mt-4 text-[15px] leading-relaxed">{promptFor(selected, today.week)}</p>
+              {today.sourcePractice && (selected === "listening" || selected === "reading") && (
+                <button type="button" className="mt-2 min-h-11 text-sm font-medium underline" onClick={() => openResources("books")}>
+                  Open {today.sourcePractice.level} PDFs
+                </button>
+              )}
+              <form className="mt-5 space-y-3 border-t pt-4" onSubmit={async event => {
+                event.preventDefault();
+                if (await save({ ...current, minutes: { ...current.minutes, [selected]: Number(duration) } })) setSelected(null);
+              }}>
+                <label className="block space-y-1 text-sm font-medium">
+                  Minutes practised
+                  <input className={inputStyle} inputMode="numeric" type="number" min={0} max={600}
+                    step={1} required value={duration} onChange={event => setDuration(event.target.value)} />
+                </label>
+                {notice && <p className="text-sm" role="status">{notice}</p>}
+                <Button className="w-full" type="submit" disabled={busy}>{busy ? "Saving…" : "Save practice"}</Button>
+              </form>
+            </section>
+          ) : (
+            <section aria-labelledby="today-title" className="overflow-hidden rounded-2xl border bg-card">
+              <div className="px-5 pb-4 pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 id="today-title" className="text-xl font-semibold">Today’s plan</h2>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                    <Clock size={14} aria-hidden="true" /> {total(today.minutes)} min
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  {today.activity === "mock" && "Timed mock · "}
+                  {today.activity === "review" && "Review day · "}
+                  {studied} of {plannedSkills.length} skills logged
+                </p>
+                {showMock && <Button variant="accent" className="mt-4 w-full justify-between px-4"
+                  onClick={() => openResources("books")}>Open mastery test <ArrowRight size={17} aria-hidden="true" /></Button>}
+                {!showMock && recommended && <Button variant="accent" className="mt-4 w-full justify-between px-4"
+                  onClick={() => openTask(recommended)}>
+                  Start {names[recommended].toLowerCase()}
+                  <ArrowRight size={17} aria-hidden="true" />
+                </Button>}
+                {!recommended && <p className="mt-3 flex items-center gap-2 text-sm font-medium">
+                  <Check size={16} className="text-success" aria-hidden="true" /> All planned skills logged
+                </p>}
+              </div>
+              <ul className="divide-y border-t">
+                {plannedSkills.map(skill => {
+                  const Icon = skillIcons[skill];
+                  const logged = current.minutes[skill];
+                  return <li key={skill}>
+                    <button type="button" className="flex min-h-12 w-full items-center gap-3 px-5 text-left text-sm hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => openTask(skill)}>
+                      <Icon size={17} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="flex-1 font-medium">{names[skill]}</span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">{logged ? `${logged} min logged` : `${today.minutes[skill]} min`}</span>
+                      {logged ? <Check size={15} className="shrink-0 text-success" aria-hidden="true" /> : <ChevronRight size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
+                    </button>
+                  </li>;
+                })}
+              </ul>
+            </section>
+          )}
+          {!selected && today.sourcePractice && !showMock && (today.activity === "mock" || today.sourcePractice.items > 0) && (
+            <button type="button" onClick={() => openResources(today.activity === "mock" ? "books" : "review")}
+              className="flex min-h-14 w-full items-center gap-3 rounded-xl border bg-card px-4 py-2 text-left hover:bg-secondary">
+              <BookOpen size={19} className="shrink-0 text-accent" aria-hidden="true" />
+              <span className="flex-1 text-sm font-medium">
+                {today.activity === "mock" ? "Open mastery test" : "Review vocabulary"}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {today.sourcePractice.level}{today.activity !== "mock" && ` · ${today.sourcePractice.items} items`}
+              </span>
+              <ChevronRight size={16} className="text-muted-foreground" aria-hidden="true" />
+            </button>
+          )}
+          {!selected && <details className="rounded-xl border px-4">
+            <summary className="cursor-pointer py-3.5 text-sm font-medium">Tomorrow’s plan</summary>
+            <p className="pb-1 text-sm text-muted-foreground">
+              {state.tomorrow.focus ? `Focus on ${names[state.tomorrow.focus].toLowerCase()}` : weeks[state.tomorrow.week - 1][0]}
+              {state.tomorrow.activity === "mock" && " · Mock test"}
+            </p>
+            <ul className="grid grid-cols-2 gap-1 pb-4 text-sm">
+              {skills.filter(skill => state.tomorrow.minutes[skill]).map(skill => <li key={skill}>
+                {names[skill]} · {state.tomorrow.minutes[skill]} min
+              </li>)}
+            </ul>
+          </details>}
+        </div>
+      )}
+      {section === "Today" && !selected && notice && <p className="mt-3 rounded-lg bg-secondary px-4 py-3 text-sm" role="status">{notice}</p>}
+    </main>
+  );
 }
