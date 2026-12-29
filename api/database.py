@@ -131,6 +131,7 @@ async def init_indexes() -> None:
         await _ensure_index(col("usage_daily"), "expiresAt", expireAfterSeconds=0, name="usage_ttl")
         await _ensure_index(study_progress(), "expiresAt", expireAfterSeconds=0, name="study_progress_ttl")
         await _ensure_index(quiz_progress(), "expiresAt", expireAfterSeconds=0, name="quiz_progress_ttl")
+        await _ensure_index(col("academic_days"), [("userId", 1), ("date", -1)])
         logger.info("Mongo indexes ensured")
     except Exception as exc:  # pragma: no cover - startup resilience
         logger.warning("Could not ensure indexes: %s", exc)
