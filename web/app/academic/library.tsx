@@ -6,18 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 type Level = { level: string; total: number; known: number; documents: string[] };
-type Summary = { available: boolean; canPublish: boolean; level: string; levels: Level[] };
+type Summary = { available: boolean; level: string; levels: Level[] };
 type Item = { id: number; text: string; meaning: string; category: string; page: number; kind: string; known: boolean };
 type Page = { items: Item[]; total: number };
 const PAGE_SIZE = 15;
-const roles = ["reference", "workbook", "test", "answers"];
 const docLabels = ["Reference book", "Workbook", "Mastery test", "Answer key"];
 const options = ["A1", "A2", "B1", "B2", "C1", "C2"];
-
-function documentKey(name: string) {
-  const match = /^([ABC][12])-([1-4])-.*\.pdf$/i.exec(name);
-  return match && `${match[1].toUpperCase()}-${roles[Number(match[2]) - 1]}`;
-}
 
 export function Library() {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -26,8 +20,6 @@ export function Library() {
   const [mode, setMode] = useState<"review" | "browse">("review");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [manifest, setManifest] = useState<File | null>(null);
 
   async function refreshSummary() {
     setSummary(await api<Summary>("/academic/library"));
@@ -65,35 +57,10 @@ export function Library() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function publish() {
-    if (!manifest || files.length !== 24) throw new Error("Select the catalog JSON and 24 original PDFs.");
-    const documents = files.map(file => ({ file, key: documentKey(file.name) }));
-    if (documents.some(row => !row.key) || new Set(documents.map(row => row.key)).size !== 24) {
-      throw new Error("Use the original A1–C2 filenames, including the document number.");
-    }
-    const data: unknown = JSON.parse(await manifest.text());
-    for (const [index, row] of documents.entries()) {
-      setStatus(`Uploading PDF ${index + 1} of 24…`);
-      const formData = new FormData();
-      formData.append("file", row.file);
-      await api("/academic/library/publish/pdf/" + row.key, { method: "PUT", formData });
-    }
-    await api("/academic/library/publish", { method: "PUT", body: data });
-    await refreshSummary();
-    setStatus("The shared library is active.");
-  }
-
   const level = summary?.levels.find(row => row.level === summary.level);
   return <Card><CardContent className="space-y-4 p-5">
     <h2 className="text-xl font-semibold">CEFR study library</h2>
     {summary && !summary.available && <p className="text-sm">The CEFR library is awaiting publication.</p>}
-    {summary?.canPublish && !summary.available && <form className="space-y-2" onSubmit={event => {
-      event.preventDefault(); void perform(publish);
-    }}>
-      <label className="block">Catalog JSON <input type="file" accept=".json" required onChange={e => setManifest(e.target.files?.[0] ?? null)} /></label>
-      <label className="block">24 source PDFs <input type="file" accept=".pdf" required multiple onChange={e => setFiles(Array.from(e.target.files ?? []))} /></label>
-      <Button disabled={busy} type="submit">Publish for signed-in learners</Button>
-    </form>}
     {level && <div className="space-y-4">
       <label>Study level <select className="rounded border bg-background p-1" disabled={busy}
         value={level.level} onChange={event => {

@@ -12,7 +12,6 @@ class Settings(BaseSettings):
     mongodb_db: str = "ielts_ai_mastery"
 
     # Auth
-    academic_publisher_email: str = ""
     app_env: str = "development"  # production | prod refuses the default JWT secret
     jwt_secret: str = "dev-insecure-secret-change-me"
     jwt_algorithm: str = "HS256"

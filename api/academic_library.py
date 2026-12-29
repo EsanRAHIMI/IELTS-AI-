@@ -1,14 +1,15 @@
 """Shared CEFR sources. Review state is private to the authenticated learner."""
 import asyncio
+import hashlib
+import hmac
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import database as db
 from auth.dependencies import current_user_id, get_current_user
-from config import settings
 from jobs.processor import cancel_jobs_for_source
 from storage import s3_service
 
@@ -19,6 +20,8 @@ LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
 ROLES = ("reference", "workbook", "test", "answers")
 DOCUMENTS = {f"{level}-{role}" for level in LEVELS for role in ROLES}
 MAX_PDF_BYTES = 3_000_000
+# Pin the one-time release key hash. All publication routes close when active.
+PUBLICATION_DIGEST = "069a5921973d6bb8f6ef0e88919abbe2d08e1faa8fc5e4cddb435d237a7032f7"
 
 
 class Item(BaseModel):
@@ -46,15 +49,12 @@ class Reset(BaseModel):
     confirmation: Literal["DELETE STUDY DATA"]
 
 
-def is_publisher(user: dict) -> bool:
-    email = settings.academic_publisher_email.strip().lower()
-    return email != "" and user.get("email", "").lower() == email
-
-
-def publisher(user: dict = Depends(get_current_user)) -> str:
-    if not is_publisher(user):
+async def authorize_publication(key: str = Header(default="", alias="X-Academic-Release")):
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    if not hmac.compare_digest(digest, PUBLICATION_DIGEST):
         raise HTTPException(403, "Library publisher access is required.")
-    return user["id"]
+    if await catalog({"_id": 1}):
+        raise HTTPException(409, "The shared library is already active.")
 
 
 async def catalog(projection=None):
@@ -67,7 +67,6 @@ async def overview(user: dict = Depends(get_current_user)):
     learner = await db.col("academic_learners").find_one({"_id": user["id"]}) or {}
     return {
         "available": active is not None,
-        "canPublish": is_publisher(user),
         "level": learner.get("level", "B2"),
         "levels": [
             {
@@ -137,8 +136,8 @@ async def document_pdf(document: str, _: str = Depends(current_user_id)):
 
 
 @router.put("/publish/pdf/{document}")
-async def upload_pdf(document: str, file: UploadFile = File(), _: str = Depends(publisher)):
-    if document not in DOCUMENTS or await catalog({"_id": 1}):
+async def upload_pdf(document: str, file: UploadFile = File(), _: str = Depends(authorize_publication)):
+    if document not in DOCUMENTS:
         raise HTTPException(409, "The library has already been published or the document name is invalid.")
     data = await file.read(MAX_PDF_BYTES + 1)
     if len(data) > MAX_PDF_BYTES or not data.startswith(b"%PDF-"):
@@ -148,7 +147,7 @@ async def upload_pdf(document: str, file: UploadFile = File(), _: str = Depends(
 
 
 @router.put("/publish")
-async def publish(body: Catalog, _: str = Depends(publisher)):
+async def publish(body: Catalog, _: str = Depends(authorize_publication)):
     if set(body.items) != set(LEVELS) or any(not 1 <= len(rows) <= 6000 for rows in body.items.values()):
         raise HTTPException(422, "Provide study items for all six CEFR levels.")
     if sum(len(row.text.encode()) + len(row.meaning.encode()) + 240

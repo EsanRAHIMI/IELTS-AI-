@@ -1,4 +1,5 @@
 from datetime import date
+import hashlib
 
 from fastapi.testclient import TestClient
 from mongomock_motor import AsyncMongoMockClient
@@ -7,7 +8,7 @@ import academic
 import database as db
 from academic_library import DOCUMENTS, LEVELS
 from auth.dependencies import get_current_user
-from config import settings
+import academic_library
 from main import API_PREFIX, app
 
 
@@ -47,7 +48,7 @@ def test_account_plan_and_private_history(monkeypatch):
 
 def test_publication_private_progress_and_reset_scope(monkeypatch):
     monkeypatch.setattr(db, "_db", AsyncMongoMockClient().practice)
-    monkeypatch.setattr(settings, "academic_publisher_email", "owner@example.org")
+    monkeypatch.setattr(academic_library, "PUBLICATION_DIGEST", hashlib.sha256(b"test-release").hexdigest())
     client = TestClient(app)
     url = f"{API_PREFIX}/academic/library"
     user = {"id": "learner", "email": "learner@example.org"}
@@ -57,10 +58,13 @@ def test_publication_private_progress_and_reset_scope(monkeypatch):
     try:
         assert client.put(url + "/publish", json=pack).status_code == 403
         user = {"id": "owner", "email": "owner@example.org"}
+        client.headers["X-Academic-Release"] = "test-release"
         assert client.put(url + "/publish", json=pack).status_code == 409
         for name in DOCUMENTS:
             assert client.put(url + "/publish/pdf/" + name, files={"file": ("study.pdf", b"%PDF-1.7", "application/pdf")}).status_code == 200
         assert client.put(url + "/publish", json=pack).status_code == 200
+        assert client.put(url + "/publish", json=pack).status_code == 409
+        del client.headers["X-Academic-Release"]
         assert client.put(url + "/items/B2/0", json={"known": True}).status_code == 200
         assert client.get(url + "/items/B2?due=true").json()["items"] == []
         assert client.post(f"{API_PREFIX}/sources/text", json={"text": "An example to keep in the owner's account."}).status_code == 201
